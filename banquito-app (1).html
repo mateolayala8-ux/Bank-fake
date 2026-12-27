@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Banquito de Juguete</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:#eef3ff;--card:#fff;--tx:#14213d}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1326;--card:#19213d;--tx:#eef1ff}}
+body{margin:0;background:var(--bg);color:var(--tx);font:17px system-ui,sans-serif}
+main{max-width:420px;margin:auto;padding:16px}
+section{background:var(--card);border-radius:16px;padding:16px;margin:12px 0}
+h2{font-size:18px;margin:0 0 8px}
+input,button,select{font:inherit;width:100%;box-sizing:border-box;padding:12px;margin:5px 0;border-radius:10px;border:1px solid #3454d1;background:var(--card);color:var(--tx)}
+button{background:#3454d1;color:#fff;border:0;font-weight:700}
+.tarjeta{background:linear-gradient(135deg,#3454d1,#8338ec);color:#fff}
+.saldo{font-size:40px;font-weight:800}
+#msg{font-weight:700;text-align:center;min-height:1.4em}
+#hist{white-space:pre-line}
+[hidden]{display:none}
+</style></head><body><main>
+<h1>🏦 Banquito de Juguete</h1>
+<div>⚠️ Juego con dinero falso. No pongas datos de tarjetas reales.</div>
+<p id="msg" role="status"></p>
+
+<section id="sala">
+<h2>1. Elige</h2>
+<button id="crear">Crear el banco (lo hace 1 jugador)</button>
+<input id="codigo" placeholder="Código del banco (6 números)" inputmode="numeric" maxlength="6">
+<button id="unir">Unirme al banco de un amigo</button>
+</section>
+
+<section id="entrar" hidden>
+<h2>2. Tu cuenta</h2>
+<input id="nom" placeholder="Tu apodo" maxlength="20">
+<input id="id" placeholder="Tu ID de 5 dígitos" inputmode="numeric" maxlength="5">
+<input id="pin" placeholder="Código inventado de 4 dígitos" inputmode="numeric" maxlength="4">
+<button id="ok">Entrar</button>
+</section>
+
+<div id="app" hidden>
+<section class="tarjeta"><div id="quien"></div><div id="num"></div><div class="saldo" id="saldo"></div>DINERO FALSO</section>
+<section><h2>📷 Depositar papel</h2>
+<input type="file" id="foto" accept="image/*" capture="environment">
+<input id="leido" inputmode="numeric" placeholder="Número detectado">
+<button id="dep">Sumar a mi cuenta</button></section>
+<section><h2>💸 Enviar dinero</h2>
+<select id="para"></select>
+<input id="monto" placeholder="Cantidad" inputmode="numeric">
+<button id="env">Enviar</button></section>
+<section><h2>📜 Movimientos</h2><div id="hist"></div></section>
+<button id="salir">Cambiar de cuenta</button>
+</div>
+<p id="info"></p>
+</main>
+<script>
+const $=i=>document.getElementById(i), say=t=>$("msg").textContent=t;
+const leer=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const poner=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let esBanco=false,conn=null,clientes=[],yoLocal={},cuentas={};
+try{cuentas=JSON.parse(leer("cuentas"))||{}}catch(e){}
+const entero=v=>/^\d{1,7}$/.test(String(v).trim())?Number(v):0;
+
+function ver(d){
+  if(d.msg)say(d.msg);
+  const c=d.cuenta;
+  $("entrar").hidden=!!c;$("app").hidden=!c;
+  if(!c)return;
+  const antes=$("para").value;
+  $("para").replaceChildren(new Option(d.amigos.length?"Elige a quién enviar":"Aún no hay más cuentas en este banco",""),...d.amigos.map(([i,n])=>new Option(n+" ("+i+")",i)));
+  if(d.amigos.some(a=>a[0]===antes))$("para").value=antes;
+  $("quien").textContent=c.nombre+" · ID "+d.yo;
+  $("num").textContent=c.tarjeta;
+  $("saldo").textContent="$"+c.saldo;
+  $("hist").textContent=c.hist.join("\n");
+}
+// El banco (teléfono anfitrión) decide todo
+function banco(q,quien,responder){
+  let msg="";
+  const yo=quien.yo, c=cuentas[yo], anota=(x,t)=>{x.hist.unshift(t);x.hist.length=Math.min(x.hist.length,15)};
+  if(q.t==="entrar"){
+    if(!/^\d{5}$/.test(q.id)||!/^\d{4}$/.test(q.pin))msg="El ID lleva 5 dígitos y el código 4.";
+    else if(cuentas[q.id]&&cuentas[q.id].pin!==q.pin)msg="Ese ID ya existe y el código no coincide.";
+    else if(!cuentas[q.id]&&!String(q.nom).trim())msg="Escribe tu apodo.";
+    else{
+      const r=()=>Math.floor(1000+Math.random()*9000);
+      if(!cuentas[q.id])cuentas[q.id]={nombre:String(q.nom).trim().slice(0,20),pin:q.pin,tarjeta:"FALSA "+r()+" "+r(),saldo:0,hist:[]};
+      quien.yo=q.id;msg="¡Bienvenido!";
+    }
+  }else if(q.t==="salir")quien.yo=null;
+  else if(c&&q.t==="dep"){
+    const n=entero(q.n);
+    if(n){c.saldo+=n;anota(c,"📷 +$"+n+" de un papel");msg="✅ Sumaste $"+n}else msg="Pon un número de 1 a 9999999.";
+  }else if(c&&q.t==="env"){
+    const n=entero(q.n),o=cuentas[q.para];
+    if(!o||q.para===yo)msg="Ese ID no es de un amigo.";
+    else if(!n)msg="Pon una cantidad válida.";
+    else if(n>c.saldo)msg="❌ Fondos insuficientes";
+    else{c.saldo-=n;o.saldo+=n;anota(c,"➖ $"+n+" para "+o.nombre);anota(o,"➕ $"+n+" de "+c.nombre);msg="✅ Enviaste $"+n}
+  }
+  poner("cuentas",JSON.stringify(cuentas));
+  const vista=(s,m)=>({yo:s.yo,cuenta:s.yo?{...cuentas[s.yo],pin:undefined}:null,amigos:Object.keys(cuentas).filter(i=>i!==s.yo).map(i=>[i,cuentas[i].nombre]),msg:m});
+  responder(vista(quien,msg));
+  clientes.forEach(k=>{if(k.sesion!==quien&&k.sesion.yo)k.send(vista(k.sesion))});
+  if(quien!==yoLocal&&yoLocal.yo)ver(vista(yoLocal));
+}
+function pedir(q){
+  if(esBanco)banco(q,yoLocal,ver);
+  else if(conn&&conn.open)conn.send(q);
+  else say("Sin conexión con el banco. Cierra la app y vuelve a unirte.");
+}
+function listo(){$("sala").hidden=true;$("entrar").hidden=false}
+
+$("crear").onclick=()=>{
+  esBanco=true;listo();
+  const cod=leer("sala")||String(Math.floor(100000+Math.random()*900000));
+  poner("sala",cod);
+  if(!window.Peer){$("info").textContent="Sin internet: solo se puede jugar en este teléfono.";return}
+  const p=new Peer("banquito-juego-"+cod);
+  p.on("open",()=>$("info").textContent="Código del banco: "+cod+" (deja esta app abierta)");
+  p.on("error",()=>$("info").textContent="No se pudo abrir el banco en línea. Recarga e intenta otra vez.");
+  p.on("disconnected",()=>{if(!p.destroyed)p.reconnect()});
+  p.on("connection",k=>{
+    k.sesion={yo:null};
+    k.on("open",()=>clientes.push(k));
+    k.on("data",q=>banco(q,k.sesion,d=>k.send(d)));
+    k.on("close",()=>clientes=clientes.filter(x=>x!==k));
+  });
+};
+$("unir").onclick=()=>{
+  const cod=$("codigo").value.trim();
+  if(!/^\d{6}$/.test(cod))return say("El código tiene 6 números.");
+  if(!window.Peer)return say("Necesitas internet.");
+  say("Conectando…");
+  const p=new Peer();
+  p.on("error",()=>say("No encontré ese banco. Revisa el código."));
+  p.on("open",()=>{
+    conn=p.connect("banquito-juego-"+cod,{reliable:true});
+    conn.on("open",()=>{say("Conectado");listo()});
+    conn.on("data",ver);
+    conn.on("close",()=>say("El banco se cerró."));
+  });
+};
+$("ok").onclick=()=>pedir({t:"entrar",nom:$("nom").value,id:$("id").value.trim(),pin:$("pin").value.trim()});
+$("dep").onclick=()=>{pedir({t:"dep",n:$("leido").value});$("leido").value=""};
+$("env").onclick=()=>{pedir({t:"env",para:$("para").value.trim(),n:$("monto").value});$("monto").value=""};
+$("salir").onclick=()=>pedir({t:"salir"});
+async function limpiar(f){
+  const img=await createImageBitmap(f),k=Math.min(1,900/Math.max(img.width,img.height));
+  const cv=document.createElement("canvas");cv.width=img.width*k;cv.height=img.height*k;
+  const x=cv.getContext("2d");x.drawImage(img,0,0,cv.width,cv.height);
+  const d=x.getImageData(0,0,cv.width,cv.height),a=d.data;
+  let suma=0;for(let i=0;i<a.length;i+=4)suma+=a[i]+a[i+1]+a[i+2];
+  const corte=suma/(a.length/4)*.7;
+  for(let i=0;i<a.length;i+=4)a[i]=a[i+1]=a[i+2]=a[i]+a[i+1]+a[i+2]<corte?0:255;
+  x.putImageData(d,0,0);return cv;
+}
+$("foto").onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  say("Leyendo el papel…");
+  try{
+    const w=await Tesseract.createWorker("eng");
+    await w.setParameters({tessedit_char_whitelist:"0123456789"});
+    const r=await w.recognize(await limpiar(f));await w.terminate();
+    const n=(r.data.text.match(/\d+/g)||[""]).sort((a,b)=>b.length-a.length)[0].slice(0,7);
+    $("leido").value=n;
+    say(n?"Detecté "+n+". Revisa y toca Sumar.":"No vi el número. Toma otra foto o escríbelo.");
+  }catch(err){say("No pude leer la foto. Escribe el número.")}
+  e.target.value="";
+};
+</script></body></html>
